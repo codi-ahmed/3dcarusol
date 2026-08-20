@@ -1,0 +1,1087 @@
+<!-- [FIX] Sets the page background color instantly, before any external
+     request (fonts, font preconnects, model-viewer script) has a chance to
+     delay first paint. This is what removes the brief white flash / spinner
+     some people see on reload — the browser now paints the correct
+     background on the very first frame instead of waiting on the font CSS. -->
+<style>
+    html,
+    body {
+        background: #E5E4E3;
+        margin: 0;
+        padding: 0;
+    }
+</style>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<!-- [FIX] Font stylesheet now loads asynchronously (media="print" trick)
+     instead of blocking rendering while it downloads. It swaps to "all"
+     once loaded, and the noscript fallback covers browsers with JS/CSS
+     media-swap issues. -->
+<link href="https://fonts.googleapis.com/css2?family=Azeret+Mono:wght@400;500&display=swap" rel="stylesheet"
+    media="print" onload="this.media='all'">
+<noscript>
+    <link href="https://fonts.googleapis.com/css2?family=Azeret+Mono:wght@400;500&display=swap" rel="stylesheet">
+</noscript>
+<script type="module" src="https://unpkg.com/@google/model-viewer@3.5.0/dist/model-viewer.min.js"></script>
+<style>
+    :root {
+
+        --bg: linear-gradient(135deg, #dbe9f5 0%, #eef2f4 55%, #E5E4E3 100%);
+        --ink: #1a1a1a;
+        --accent: #2350ff;
+    }
+
+    * {
+        box-sizing: border-box;
+    }
+
+    html,
+    body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        background: var(--bg);
+        font-family: 'Courier New', ui-monospace, monospace;
+        color: var(--ink);
+        overflow: hidden;
+        display: flex;
+        align-items: flex-start;
+        /* [UPDATE] push carousel toward the top per client request (was center) */
+        justify-content: center;
+    }
+
+    /* ---------- PRELOADER ---------- */
+    .preloader {
+        position: fixed;
+        inset: 0;
+        z-index: 999;
+        background: var(--bg);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        transition: opacity 1.1s cubic-bezier(.4, 0, .2, 1), visibility 1.1s cubic-bezier(.4, 0, .2, 1), filter 1.1s cubic-bezier(.4, 0, .2, 1);
+    }
+
+    .preloader.is-hidden {
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+        filter: blur(10px);
+    }
+
+    .preloader-inner {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 14px;
+        transition: opacity .7s ease, transform .7s ease;
+    }
+
+    .preloader.is-hidden .preloader-inner {
+        opacity: 0;
+        transform: scale(.92);
+    }
+
+    .preloader-logo-anim {
+        width: min(220px, 50vw);
+        height: auto;
+        display: block;
+    }
+
+    .preloader-logo-anim svg {
+        width: 100%;
+        height: auto;
+        display: block;
+    }
+
+    .preloader-text {
+        font-size: 11px;
+        letter-spacing: 2.5px;
+        text-transform: uppercase;
+        color: var(--ink);
+        animation: text-fade 1.8s ease-in-out infinite;
+    }
+
+    @keyframes text-fade {
+
+        0%,
+        100% {
+            opacity: .25;
+        }
+
+        50% {
+            opacity: .8;
+        }
+    }
+
+    /* ---------- stage — SAME carousel now used for desktop, tablet AND mobile ---------- */
+    .stage {
+        position: relative;
+        padding-top: 6vh !important;
+        /* [UPDATE] increased from 20px so ring clears the top nav after the flex-start change */
+        width: min(700px, 96vw);
+        height: 100vh;
+        height: 100dvh;
+        /* falls back gracefully; dvh accounts for mobile browser chrome */
+        perspective: 1600px;
+        perspective-origin: 50% 50%;
+        touch-action: pan-y;
+        opacity: 0;
+        transform: scale(.96);
+        transition: opacity 1.1s cubic-bezier(.4, 0, .2, 1) .15s, transform 1.1s cubic-bezier(.4, 0, .2, 1) .15s;
+    }
+
+    .stage.is-visible {
+        opacity: 1;
+        transform: scale(1);
+    }
+
+    .ring {
+        position: absolute;
+        top: 41%;
+        left: 50%;
+        /* [UPDATE] moved down further per client request (was 36%) — was sitting too close to top */
+        width: 0;
+        height: 0;
+        transform-style: preserve-3d;
+        transform: translate(-50%, -50%) rotateX(-20deg) rotateY(0deg);
+        will-change: transform;
+        z-index: 2;
+        /* [NEW] sits above the static platform */
+    }
+
+    /* ---------- [NEW] STATIC PLATFORM ----------
+     Sits behind/under the product ring. Does NOT rotate with the carousel —
+     it's a sibling of .ring inside .stage, positioned independently, so the
+     products orbit above it while it stays still (matches client reference). */
+    .platform-wrap {
+        position: absolute;
+        left: 50%;
+        bottom: -80%;
+        /* [UPDATE] shifted down by the same amount as the ring (was -75%) to keep the gap between them identical */
+        transform: translateX(-50%);
+        width: min(860px, 88vw);
+        height: 150%;
+        z-index: 1;
+        pointer-events: none;
+        filter: drop-shadow(0 24px 22px rgba(0, 0, 0, .18));
+    }
+
+    .platform-wrap model-viewer {
+        width: 100%;
+        height: 100%;
+        --poster-color: transparent;
+        background-color: transparent;
+    }
+
+    /* [NEW] tighten the platform gap on large desktop / 4K displays.
+   Requires BOTH min-width and min-height so it only fires on
+   genuinely large screens — not on narrow-but-tall or
+   wide-but-short edge cases. */
+    @media (min-width: 1200px) and (min-height: 1000px) {
+        .platform-wrap {
+            bottom: -60%;
+        }
+    }
+
+    @media (min-width: 1600px) and (min-height: 1000px) {
+        .platform-wrap {
+            bottom: -60%;
+        }
+    }
+
+    @media (min-width: 2200px) and (min-height: 1300px) {
+        .platform-wrap {
+            bottom: -48%;
+        }
+    }
+
+    @media (min-width: 3000px) and (min-height: 1900px) {
+        .platform-wrap {
+            bottom: -38%;
+        }
+    }
+
+    @media (max-width: 1024px) {
+        .platform-wrap {
+            bottom: -50%;
+
+        }
+    }
+
+    @media (max-width: 800px) {
+        .platform-wrap {
+            bottom: -55%;
+
+        }
+    }
+
+    @media (max-width: 480px) {
+        .platform-wrap {
+            width: min(480px, 92vw);
+            height: 135%;
+            bottom: -30%;
+            /* [UPDATE] pushed down per client request — was overlapping the cards (was -8%) */
+        }
+    }
+
+    @media (max-width: 390px) {
+        .platform-wrap {
+            bottom: -40%;
+        }
+
+    }
+
+    .card {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        width: var(--card-size, 360px);
+        height: var(--card-size, 260px);
+        margin: calc(var(--card-size, 260px) / -2) 0 0 calc(var(--card-size, 260px) / -2);
+        transform-style: preserve-3d;
+        transition: filter .45s ease, opacity .45s ease;
+        cursor: pointer;
+    }
+
+    .card-inner {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        transition: transform .45s cubic-bezier(.22, .9, .32, 1);
+        transform: scale(1) translateY(0);
+    }
+
+    /* real 3D product, rendered by <model-viewer> */
+    .model-wrap {
+        width: 82%;
+        height: 82%;
+        filter: drop-shadow(0 30px 26px rgba(0, 0, 0, .28));
+        pointer-events: none;
+        /* clicks/drags pass through to the card & stage */
+    }
+
+    .model-wrap model-viewer {
+        width: 100%;
+        height: 100%;
+        --poster-color: transparent;
+        background-color: transparent;
+    }
+
+    /* ---------- LABEL: sits close above the card, small mono type ---------- */
+    .label {
+        position: absolute;
+        left: 50%;
+        bottom: 100%;
+        transform: translate(-50%, 10px);
+        white-space: nowrap;
+        font-family: 'Azeret Mono', 'Courier New', ui-monospace, monospace;
+        font-size: clamp(10px, 1.8vw, 14px);
+        letter-spacing: .5px;
+        opacity: 0;
+        transition: opacity .35s ease, transform .35s ease;
+        pointer-events: none;
+    }
+
+    /* ---------- HOVER ENLARGEMENT: subtle scale ---------- */
+    .card.is-hover .card-inner {
+        transform: scale(1.04);
+    }
+
+    .card.is-hover .label {
+        opacity: 1;
+        transform: translate(-50%, 2px);
+    }
+
+    .card.is-hover {
+        z-index: 40 !important;
+        opacity: 1 !important;
+        filter: none !important;
+    }
+
+    .card.is-front-label .label {
+        opacity: 1;
+        transform: translate(-50%, 2px);
+    }
+
+    .hint {
+        position: fixed;
+        bottom: 4%;
+        left: 0;
+        right: 0;
+        text-align: center;
+        font-size: clamp(9px, 1.4vw, 12px);
+        letter-spacing: .4px;
+        color: rgba(0, 0, 0, .4);
+        pointer-events: none;
+        z-index: 50;
+    }
+
+    model-viewer::part(default-progress-bar) {
+        display: none;
+    }
+
+    /* small-screen tuning — carousel is scaled down further so the WHOLE ring
+     (including the side cards swinging out in 3D) stays visible in both
+     portrait and landscape on phones. Tablet keeps the original sizing. */
+    @media (max-width: 480px) {
+        .stage {
+            width: min(340px, 92vw);
+            height: 100vh;
+            height: 100dvh;
+            perspective: 700px;
+        }
+
+        .ring {
+            top: 38%;
+            /* [UPDATE] pushed down further per client request (was 32%) */
+        }
+
+        /* [PERF] mobile GPUs recompute drop-shadow every frame because the
+     underlying model-viewer canvas is continuously redrawing (self-spin).
+     A smaller shadow radius is much cheaper to composite and is not
+     noticeable at this card size — no positions/sizes are changed. */
+        .model-wrap {
+            filter: drop-shadow(0 14px 12px rgba(0, 0, 0, .22));
+        }
+    }
+</style>
+</head>
+
+<body>
+
+    <div class="preloader" id="preloader">
+        <div class="preloader-inner">
+            <div class="preloader-logo-anim">
+                <svg id="vaaSvg" viewBox="0 -170 4708.98 1814.98" role="img" aria-label="VAA logo drawing itself"
+                    xmlns="http://www.w3.org/2000/svg">
+                    <defs></defs>
+                    <path id="vaa-path"
+                        d="M15.25,254.14c96.13,195.81,415.64,834.61,505.11,1012.31,89.46,177.71,246.73,206.02,382.37,206.3,135.64.27,261.26-92.84,349.84-261.15,9.07-17.24,325.53-608.45,375.2-704.65,58.21-112.76,130.93-214.16,246.94-214.77,115.21-.6,178.72,95.86,236.75,208.12,2.67,11.28,298.82,618.18,303.42,624.65,85.26,159.15,213.71,350.03,404.63,350.03s289.56-35.56,453.47-339.42c121.9-225.98,333.46-644.97,372.93-728.49,39.47-83.52,90.35-167.09,192.21-177.6,101.86-10.51,145.87,62.34,179.2,122.36,33.33,60.02,390.49,786.46,485.14,979.26,74.28,151.31,264.02,43.58,189.51-108.2-103.67-211.16-408.6-843.8-470.41-969.31S4021.25-8.9,3846.31.45c-174.94,9.35-277.82,53.01-417.94,320.42-140.12,267.42-274.39,520.99-362.81,701.08-66.64,113.1-96.94,171.59-221.18,177.17-124.24,5.58-188.43-119.85-231.03-197.55-2.67-11.53-294.56-623.99-346.39-728.95-51.83-104.96-180.4-253.24-402.38-252.21-157.79.73-264.26,82.16-349.33,198.4-51.04,69.75-380.61,715.79-408.17,771.98-27.56,56.19-95.05,216.2-210.22,220.78-115.17,4.57-170.86-62.25-236.27-186.13C504.06,728.96,382.32,458.74,233.97,156.56,159.69,5.25-59.27,102.36,15.25,254.14Z"
+                        fill="none" opacity="0"></path>
+                    <path id="vaaMark" d="" fill="#201e1d"></path>
+                </svg>
+            </div>
+            <div class="preloader-text" id="preloaderText">Loading</div>
+        </div>
+    </div>
+
+    <div class="stage" id="stage">
+        <!-- Static platform — sits behind the ring, does not rotate. Plain default framing, no forced camera angle. -->
+        <div class="platform-wrap" id="platform">
+            <model-viewer id="platformModel"
+                src="https://static.wixstatic.com/3d/cb77eb_5f61f98b36804285b461e0ea40fc68e7.glb" alt="Platform"
+                camera-controls="false" disable-zoom disable-pan disable-tap interaction-prompt="none"
+                shadow-intensity="0" exposure="1" environment-image="neutral"></model-viewer>
+        </div>
+        <div class="ring" id="ring"><!-- cards injected by JS --></div>
+    </div>
+    <div class="hint" id="hint">scroll to rotate</div>
+
+    <script>
+        /* =========================================================
+           PRELOADER LOGO — animated "self-drawing" VAA mark
+           (self-contained IIFE, runs once on load)
+           ========================================================= */
+        (function () {
+            const COLOR = '#201e1d';
+            const AMPLITUDE = 60;
+            const SPEED_MS = 4000;
+            const HOLD_MS = 1400;
+            const WAVELENGTH = 2200;
+            const SPREAD = 0.22;
+            const W = 4708.98;
+
+            const src = document.getElementById('vaa-path');
+            const mark = document.getElementById('vaaMark');
+            const svg = document.getElementById('vaaSvg');
+            if (!src || !mark || !svg) return;
+            mark.setAttribute('fill', COLOR);
+
+            function sample() {
+                const L = src.getTotalLength();
+                const N = Math.min(2400, Math.max(900, Math.round(L / 8)));
+                const ox = new Float64Array(N), oy = new Float64Array(N);
+                for (let i = 0; i < N; i++) {
+                    const p = src.getPointAtLength((i / N) * L);
+                    ox[i] = p.x; oy[i] = p.y;
+                }
+                return { ox, oy, N };
+            }
+
+            function spine(W) {
+                const step = 16, sy = 12, pts = [], pt = { x: 0, y: 0 };
+                let prev = null;
+                for (let x = 3; x <= W - 3; x += step) {
+                    const runs = [];
+                    let start = null;
+                    for (let y = -220; y <= 1700; y += sy) {
+                        pt.x = x; pt.y = y;
+                        const inside = src.isPointInFill(pt);
+                        if (inside && start === null) start = y;
+                        if (!inside && start !== null) { runs.push([start, y - sy]); start = null; }
+                    }
+                    if (start !== null) runs.push([start, 1700]);
+                    if (!runs.length) continue;
+                    let best = runs[0];
+                    if (prev !== null) {
+                        let bd = Infinity;
+                        for (const r of runs) {
+                            const d = Math.abs((r[0] + r[1]) / 2 - prev);
+                            if (d < bd) { bd = d; best = r; }
+                        }
+                    }
+                    const cy = (best[0] + best[1]) / 2;
+                    pts.push({ x, y: cy, thick: best[1] - best[0] });
+                    prev = cy;
+                }
+                if (pts.length < 12) return null;
+                for (let pass = 0; pass < 6; pass++) {
+                    for (let i = 1; i < pts.length - 1; i++) pts[i].y = (pts[i - 1].y + 2 * pts[i].y + pts[i + 1].y) / 4;
+                }
+                const march = (x, y, ux, uy) => {
+                    let d = 0;
+                    while (d < 260) {
+                        pt.x = x + ux * (d + 3); pt.y = y + uy * (d + 3);
+                        if (!src.isPointInFill(pt)) break;
+                        d += 3;
+                    }
+                    return d;
+                };
+                let maxW = 0;
+                for (let i = 0; i < pts.length; i++) {
+                    const p = pts[i], a = pts[i - 1] || p, b = pts[i + 1] || p;
+                    const tx = b.x - a.x, ty = b.y - a.y, L = Math.hypot(tx, ty) || 1;
+                    const ux = -ty / L, uy = tx / L;
+                    const dp = march(p.x, p.y, ux, uy), dn = march(p.x, p.y, -ux, -uy);
+                    if (dp < 260 && dn < 260) {
+                        const shift = Math.max(-20, Math.min(20, (dp - dn) / 2));
+                        p.x += ux * shift; p.y += uy * shift;
+                        p.half = (dp + dn) / 2;
+                    } else {
+                        p.half = Math.min(dp, dn);
+                    }
+                    if (p.half * 2 > maxW) maxW = p.half * 2;
+                }
+                for (let pass = 0; pass < 3; pass++) {
+                    for (let i = 1; i < pts.length - 1; i++) pts[i].half = (pts[i - 1].half + 2 * pts[i].half + pts[i + 1].half) / 4;
+                }
+                const grow = (arr) => {
+                    const a = arr[0], b = arr[3] || arr[arr.length - 1];
+                    const dx = a.x - b.x, dy = a.y - b.y, L = Math.hypot(dx, dy) || 1;
+                    arr.unshift({ x: a.x + (dx / L) * a.half, y: a.y + (dy / L) * a.half, half: a.half });
+                };
+                grow(pts);
+                pts.reverse(); grow(pts); pts.reverse();
+                pts.sort((m, q) => m.x - q.x);
+                const s = [0];
+                for (let i = 1; i < pts.length; i++) {
+                    s.push(s[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
+                }
+                return { pts, s, maxW };
+            }
+
+            const out = sample();
+            const sp = spine(W);
+            if (!out || !sp) { console.error('VAA animation: sampling failed'); return; }
+
+            const NS = 'http://www.w3.org/2000/svg';
+            const defs = svg.querySelector('defs');
+
+            let maskEl = document.createElementNS(NS, 'mask');
+            maskEl.setAttribute('id', 'vaaReveal');
+            maskEl.setAttribute('maskUnits', 'userSpaceOnUse');
+            maskEl.setAttribute('x', '-500');
+            maskEl.setAttribute('y', '-700');
+            maskEl.setAttribute('width', '5800');
+            maskEl.setAttribute('height', '3000');
+            defs.appendChild(maskEl);
+
+            const group = document.createElementNS(NS, 'g');
+            maskEl.appendChild(group);
+
+            const maskPath = document.createElementNS(NS, 'path');
+            maskPath.setAttribute('fill', 'none');
+            maskPath.setAttribute('stroke', '#fff');
+            maskPath.setAttribute('stroke-linecap', 'butt');
+            maskPath.setAttribute('stroke-linejoin', 'round');
+            group.appendChild(maskPath);
+
+            const nose = document.createElementNS(NS, 'circle');
+            nose.setAttribute('fill', '#fff');
+            nose.setAttribute('r', '0');
+            group.appendChild(nose);
+
+            const filter = document.createElementNS(NS, 'filter');
+            filter.setAttribute('id', 'vaaSoft');
+            filter.setAttribute('x', '-20%'); filter.setAttribute('y', '-20%');
+            filter.setAttribute('width', '140%'); filter.setAttribute('height', '140%');
+            const blur = document.createElementNS(NS, 'feGaussianBlur');
+            blur.setAttribute('stdDeviation', '5');
+            filter.appendChild(blur);
+            defs.appendChild(filter);
+
+            group.setAttribute('filter', 'url(#vaaSoft)');
+            mark.setAttribute('mask', 'url(#vaaReveal)');
+
+            const { ox, oy, N } = out;
+            const { pts, s } = sp;
+            const n = pts.length, total = s[n - 1];
+            const sx = new Float64Array(n), sy = new Float64Array(n), sl = new Float64Array(n), sh = new Float64Array(n);
+            for (let i = 0; i < n; i++) { sx[i] = pts[i].x; sy[i] = pts[i].y; sl[i] = s[i]; sh[i] = pts[i].half; }
+
+            const dy2 = new Float64Array(n), cum = new Float64Array(n);
+
+            const distAt = (x) => {
+                if (x <= sx[0]) return 0;
+                if (x >= sx[n - 1]) return total;
+                let lo = 0, hi = n - 1;
+                while (hi - lo > 1) { const m = (lo + hi) >> 1; if (sx[m] <= x) lo = m; else hi = m; }
+                const t = (x - sx[lo]) / ((sx[hi] - sx[lo]) || 1);
+                return sl[lo] + t * (sl[hi] - sl[lo]);
+            };
+
+            let far = 0;
+            for (let i = 0; i < N; i++) {
+                let best = Infinity;
+                for (let j = 1; j < n; j++) {
+                    const ax = sx[j - 1], ay = sy[j - 1], dx = sx[j] - ax, dy = sy[j] - ay;
+                    const L2 = dx * dx + dy * dy || 1;
+                    let t = ((ox[i] - ax) * dx + (oy[i] - ay) * dy) / L2;
+                    t = t < 0 ? 0 : t > 1 ? 1 : t;
+                    const px = ax + dx * t, py = ay + dy * t;
+                    const dd = (ox[i] - px) * (ox[i] - px) + (oy[i] - py) * (oy[i] - py);
+                    if (dd < best) best = dd;
+                }
+                const dist = Math.sqrt(best);
+                if (dist > far) far = dist;
+            }
+            maskPath.setAttribute('stroke-width', (2 * (far + 45)).toFixed(1));
+
+            let d0 = '', md0 = '', len0 = 0;
+            for (let i = 0; i < N; i++) d0 += (i ? 'L' : 'M') + ox[i].toFixed(1) + ' ' + oy[i].toFixed(1);
+            for (let i = 0; i < n; i++) {
+                if (i) len0 += Math.hypot(sx[i] - sx[i - 1], sy[i] - sy[i - 1]);
+                md0 += (i ? 'L' : 'M') + sx[i].toFixed(1) + ' ' + sy[i].toFixed(1);
+            }
+            mark.setAttribute('d', d0 + 'Z');
+            maskPath.setAttribute('d', md0);
+            maskPath.style.strokeDasharray = len0.toFixed(1) + ' ' + (len0 + 40).toFixed(1);
+            maskPath.style.strokeDashoffset = '0';
+            nose.setAttribute('r', '0');
+
+            let raf;
+            let logoCycleAnnounced = false;
+            function loop(now) {
+                const draw = SPEED_MS;
+                const hold = HOLD_MS;
+                const amp = AMPLITUDE;
+                const k = (2 * Math.PI) / WAVELENGTH;
+                const sigma = Math.max(1, total * SPREAD);
+                const m = now % (draw + hold);
+
+                // fire once, right when the mark has fully drawn itself and settled —
+                // used to gate the preloader so it never cuts the animation off mid-draw
+                if (!logoCycleAnnounced && now >= (draw + hold)) {
+                    logoCycleAnnounced = true;
+                    window.dispatchEvent(new CustomEvent('vaaLogoCycleDone'));
+                }
+                const p = 0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, m / draw));
+                const headL = p * total;
+                const settle = m > draw ? Math.max(0, 1 - (m - draw) / Math.min(hold || 1, 900)) : 1;
+                const live = settle > 0.001 && amp > 0;
+                const wave = (d) => {
+                    const behind = headL - d;
+                    if (behind <= 0) return 0;
+                    const e = behind / sigma;
+                    return amp * settle * Math.exp(-e * e) * Math.sin(k * behind);
+                };
+
+                let d = '';
+                for (let i = 0; i < N; i++) {
+                    const y = live ? oy[i] + wave(distAt(ox[i])) : oy[i];
+                    d += (i ? 'L' : 'M') + ox[i].toFixed(1) + ' ' + y.toFixed(1);
+                }
+                mark.setAttribute('d', d + 'Z');
+
+                let md = '', len = 0, px = 0, py = 0;
+                for (let i = 0; i < n; i++) {
+                    const y = live ? sy[i] + wave(sl[i]) : sy[i];
+                    if (i) len += Math.hypot(sx[i] - px, y - py);
+                    dy2[i] = y; cum[i] = len;
+                    px = sx[i]; py = y;
+                    md += (i ? 'L' : 'M') + sx[i].toFixed(1) + ' ' + y.toFixed(1);
+                }
+                maskPath.setAttribute('d', md);
+                maskPath.style.strokeDasharray = len.toFixed(1) + ' ' + (len + 40).toFixed(1);
+
+                if (p >= 1) {
+                    maskPath.style.strokeDashoffset = '0';
+                    nose.setAttribute('r', '0');
+                } else {
+                    const at = (target) => {
+                        let j = 1;
+                        while (j < n - 1 && cum[j] < target) j++;
+                        const t = (target - cum[j - 1]) / ((cum[j] - cum[j - 1]) || 1);
+                        return {
+                            x: sx[j - 1] + t * (sx[j] - sx[j - 1]),
+                            y: dy2[j - 1] + t * (dy2[j] - dy2[j - 1]),
+                            r: sh[j - 1] + t * (sh[j] - sh[j - 1])
+                        };
+                    };
+                    const headPos = p * len;
+                    const r = at(headPos).r;
+                    const back = at(Math.max(0, headPos - r));
+                    nose.setAttribute('cx', back.x.toFixed(1));
+                    nose.setAttribute('cy', back.y.toFixed(1));
+                    nose.setAttribute('r', (r + 26).toFixed(1));
+                    const cut = Math.min(len, Math.max(0, headPos - r + r * 0.35));
+                    maskPath.style.strokeDashoffset = (len - cut).toFixed(1);
+                }
+
+                raf = requestAnimationFrame(loop);
+            }
+            raf = requestAnimationFrame(loop);
+        })();
+    </script>
+
+
+    <script>
+        /* =========================================================
+           PRODUCT DATA
+           ========================================================= */
+        const PRODUCTS = [
+            { name: "Pulse Lamp", glb: "https://static.wixstatic.com/3d/3c2413_f1fae3ecc1294fffa6f3ce9f34ca0863.glb", link: "https://www.vaastudio.com/product-page/pulse-lamp" },
+            { name: "ARC", glb: "https://static.wixstatic.com/3d/3c2413_95f4eb2588804d06890809b0025d1770.glb", link: "https://www.vaastudio.com/product-page/arc-00" },
+            { name: "Pulse Planter", glb: "https://static.wixstatic.com/3d/3c2413_8f5d63e3d10c42dabb672bf82d7286d3.glb", link: "https://www.vaastudio.com/product-page/pulse-planter" },
+            { name: "Spore", glb: "https://static.wixstatic.com/3d/3c2413_b572d36578ca480299595aa6b720814f.glb", link: "https://www.vaastudio.com/product-page/spore-lamp" },
+            { name: "Wave Reel", glb: "https://static.wixstatic.com/3d/3c2413_e0064aacee9c427baf3dc3b8033ecbc9.glb", link: "https://www.vaastudio.com/product-page/wired-ear-bud-reel" },
+        ];
+
+        const stage = document.getElementById('stage');
+        const ring = document.getElementById('ring');
+        const hint = document.getElementById('hint');
+        const preloader = document.getElementById('preloader');
+        const N = PRODUCTS.length;
+        // mobile/tablet: real mouseenter/mouseleave pairs don't exist, but a tap can still
+        // fire a "ghost" mouseenter with no matching mouseleave — that would permanently
+        // ease speedMultiplier toward 0 via isHovering and look like the carousel is stuck.
+        const IS_TOUCH_DEVICE = ('ontouchstart' in window || navigator.maxTouchPoints > 0);
+        const angleStep = 360 / N;
+
+        /* ---------- PRELOADER logic ----------
+           Stays up until every card has either finished loading its real glb
+           (with actual geometry) OR the load genuinely failed/timed out.
+           A hard safety timeout guarantees it never gets stuck forever.
+           Also waits on the static platform glb (settledCount target is N+1). */
+        let settledCount = 0;
+        let preloaderHidden = false;
+        let logoAnimDone = false;
+        let productsReady = false;
+        const POST_READY_DELAY = 2000; // client-requested pause after everything is ready, before the reveal
+        const TOTAL_TO_SETTLE = N + 1; // products + platform
+
+        function revealHome() {
+            if (preloaderHidden) return;
+            preloaderHidden = true;
+            preloader.classList.add('is-hidden');
+            stage.classList.add('is-visible');
+        }
+
+        function maybeReveal() {
+            if (logoAnimDone && productsReady && !preloaderHidden) {
+                setTimeout(revealHome, POST_READY_DELAY);
+            }
+        }
+
+        // wait for the logo to finish drawing itself (one full cycle) before we're
+        // even allowed to consider revealing the homepage
+        window.addEventListener('vaaLogoCycleDone', () => {
+            logoAnimDone = true;
+            maybeReveal();
+        });
+
+        function markSettled() {
+            settledCount++;
+            if (settledCount >= TOTAL_TO_SETTLE) {
+                productsReady = true;
+                maybeReveal();
+            }
+        }
+
+        // safety net — never block the site longer than this even if a model or the
+        // logo animation hangs for some reason
+        setTimeout(revealHome, 13000);
+
+        /* Static platform load handling — same "genuinely stuck" timeout pattern as
+           the product cards. If it fails, it simply doesn't render; nothing else
+           depends on it. [PERF] Once loaded, it's paused: the platform never moves
+           or animates (no camera-controls, no auto-rotate), so there's no reason to
+           keep its WebGL render loop running every frame forever. */
+        (function setupPlatform() {
+            const platformWrap = document.getElementById('platform');
+            const mv = platformWrap.querySelector('model-viewer');
+            let settled = false;
+            function settleOnce() {
+                if (settled) return;
+                settled = true;
+                markSettled();
+            }
+            const FALLBACK_TIMEOUT = 20000;
+            let loadTimeout = setTimeout(settleOnce, FALLBACK_TIMEOUT);
+
+            mv.addEventListener('progress', (e) => {
+                const pct = e.detail && typeof e.detail.totalProgress === 'number' ? e.detail.totalProgress : 0;
+                if (pct < 1) {
+                    clearTimeout(loadTimeout);
+                    loadTimeout = setTimeout(settleOnce, FALLBACK_TIMEOUT);
+                }
+            });
+            mv.addEventListener('error', () => {
+                clearTimeout(loadTimeout);
+                platformWrap.style.display = 'none'; // hide cleanly if it can't load
+                settleOnce();
+            });
+            mv.addEventListener('load', () => {
+                clearTimeout(loadTimeout);
+                settleOnce();
+                mv.pause(); // [PERF] static model — stop its render loop for good
+            });
+        })();
+
+        let RADIUS = 520;
+        let currentAngle = 0;
+        /* ---------- SPEED TUNING ----------
+           AUTO_SPEED drives the ORBIT (carousel rotation), not each product's own
+           self-spin (that's handled separately by model-viewer's rotation-per-second,
+           both untouched here).
+           Desktop keeps the original slow drift. Mobile & tablet (<=1025px, same
+           breakpoint the front-card label already uses) get a noticeably faster
+           orbit per client request — still eased, just less glacial. Recalculated
+           in resize() so it also updates correctly on orientation change / resize. */
+        const AUTO_SPEED_DESKTOP = 0.0261;
+        const AUTO_SPEED_MOBILE = 0.13;
+        let AUTO_SPEED = AUTO_SPEED_DESKTOP;
+        const TILT_X = -11;
+        const MAX_BOOST = 32;
+        let speedMultiplier = 1;
+        let direction = 1;
+        let isPaused = false;
+        let isHovering = false;       // drives the soft ease-to-stop on hover (desktop)
+        let raf = null;
+
+        /* ---------- motion state machine ----------
+           'auto'      -> gentle continuous auto-rotate (default / desktop wheel behavior).
+                          speedMultiplier eases toward 0 while hovering (soft stop) and
+                          back toward 1 when not — no hard stop.
+           'dragging'  -> finger is down, currentAngle is driven directly by touchmove
+           'momentum'  -> finger lifted, carousel keeps spinning and decelerates (inertia),
+                          then eases back into gentle auto-rotate — no snap-to-product.
+        ------------------------------------------------ */
+        let motionState = 'auto';
+        let momentumVelocity = 0;   // degrees per ~frame (16.67ms), set from swipe speed
+        const FRICTION = 0.94;       // momentum decay
+        const MOMENTUM_MIN = 0.035;  // below this speed we hand back off to gentle auto-rotate
+
+        const LABEL_BREAKPOINT = 1025; // below this width: tablet & mobile — label auto-shows on front card, and orbit speed is boosted.
+
+        let frontIndex = 0;
+        const BLUR_MAX_DESKTOP = 2.7;
+        const BLUR_MAX_MOBILE = 0; // [PERF] CSS blur() is expensive to recomposite every frame over a live WebGL canvas — dropped entirely on mobile; opacity dimming alone still reads as depth
+        let BLUR_MAX = BLUR_MAX_DESKTOP;
+
+        // one full turn per product, in seconds — drives model-viewer's auto-rotate
+        const SPIN_DURATIONS = [25, 35, 28, 30, 33];
+
+        function isSmallScreenNow() {
+            return Math.min(window.innerWidth, window.innerHeight) <= LABEL_BREAKPOINT;
+        }
+
+        function resize() {
+            const vw = window.innerWidth, vh = window.innerHeight;
+            const minViewport = Math.min(vw, vh);
+            const isMobile = minViewport <= 480; // phones only — tablets keep original sizing
+
+            const base = Math.min(stage.clientWidth, stage.clientHeight);
+
+            if (isMobile) {
+                // tighter orbit + smaller cards so the FULL ring (including cards swinging
+                // out to the sides in 3D) stays on-screen in both portrait and landscape
+                RADIUS = base * 0.30;
+                const minSize = 76;
+                const rawSize = Math.max(minSize, base * 0.46);
+                const cardSize = Math.min(rawSize, base * 0.38);
+                ring.style.setProperty('--card-size', cardSize + 'px');
+            } else {
+                RADIUS = base * 0.33;
+                // desktop keeps its original fixed 540px minimum; tablets keep original 480px-ish scaling
+                const minSize = 300;
+                const rawSize = Math.max(minSize, base * 0.48);
+                const cardSize = Math.min(rawSize, base * 0.35);
+                ring.style.setProperty('--card-size', cardSize + 'px');
+            }
+
+            // orbit speed: mobile/tablet only get the faster setting; desktop unchanged
+            const small = isSmallScreenNow();
+            AUTO_SPEED = small ? AUTO_SPEED_MOBILE : AUTO_SPEED_DESKTOP;
+            BLUR_MAX = small ? BLUR_MAX_MOBILE : BLUR_MAX_DESKTOP; // [PERF]
+        }
+
+        const cardEls = PRODUCTS.map((p, i) => {
+            const card = document.createElement('div');
+            card.className = 'card';
+            card.dataset.index = i;
+
+            const rotSecs = SPIN_DURATIONS[i % SPIN_DURATIONS.length];
+            const degPerSec = (360 / rotSecs).toFixed(2);
+
+            card.innerHTML = `
+    <div class="label">${p.name}</div>
+    <div class="card-inner">
+      <div class="model-wrap">
+        <model-viewer
+          src="${p.glb}"
+          alt="${p.name}"
+          camera-controls="false"
+          disable-zoom
+          disable-pan
+          disable-tap
+          auto-rotate
+          rotation-per-second="${degPerSec}deg"
+          interaction-prompt="none"
+          shadow-intensity="0"
+          exposure="1"
+          environment-image="neutral"
+        ></model-viewer>
+      </div>
+    </div>
+  `;
+            ring.appendChild(card);
+
+            const mv = card.querySelector('model-viewer');
+            let cardSettled = false;
+
+            function settleOnce() {
+                if (cardSettled) return;
+                cardSettled = true;
+                markSettled();
+            }
+
+            // Only stop waiting on a card if the load is genuinely stuck (no network
+            // activity at all) — not just because it's still downloading. Every
+            // 'progress' tick pushes the deadline out further, so a slow-but-working
+            // model never gets prematurely marked as failed.
+            const FALLBACK_TIMEOUT = 20000; // generous ceiling for a genuinely stuck load
+            let loadTimeout = setTimeout(settleOnce, FALLBACK_TIMEOUT);
+
+            mv.addEventListener('progress', (e) => {
+                const pct = e.detail && typeof e.detail.totalProgress === 'number' ? e.detail.totalProgress : 0;
+                if (pct < 1) {
+                    clearTimeout(loadTimeout);
+                    loadTimeout = setTimeout(settleOnce, FALLBACK_TIMEOUT);
+                }
+            });
+
+            mv.addEventListener('error', () => {
+                clearTimeout(loadTimeout);
+                settleOnce();
+            });
+
+            mv.addEventListener('load', () => {
+                clearTimeout(loadTimeout);
+                settleOnce();
+            });
+
+            card.addEventListener('mouseenter', () => {
+                if (parseInt(card.dataset.index, 10) !== frontIndex) return;
+                ring.classList.add('has-hover');
+                card.classList.add('is-hover');
+                if (!IS_TOUCH_DEVICE) {
+                    isHovering = true; // eases rotation speed down to 0 gradually (soft stop) — desktop only
+                    mv.removeAttribute('auto-rotate');
+                }
+            });
+
+            card.addEventListener('mouseleave', () => {
+                card.classList.remove('is-hover');
+                ring.classList.remove('has-hover');
+                if (!IS_TOUCH_DEVICE) {
+                    isHovering = false; // eases rotation speed back up to normal — desktop only
+                    mv.setAttribute('auto-rotate', '');
+                }
+            });
+
+            card.addEventListener('click', () => {
+                if (draggedThisGesture) return; // don't navigate if the user was swiping to rotate
+                if (!p.link) return;
+                window.top.location.href = p.link;
+            });
+
+            return card;
+        });
+
+        function updateFacing() {
+            let maxDepth = -Infinity;
+            const isSmallScreen = isSmallScreenNow();
+
+            cardEls.forEach((card, i) => {
+                const worldAngle = (i * angleStep + currentAngle) % 360;
+                const rad = worldAngle * Math.PI / 180;
+                const depth = Math.cos(rad);
+                const normalized = (depth + 1) / 2;
+                const dim = 0.45 + normalized * 0.55;
+
+                if (depth > maxDepth) { maxDepth = depth; frontIndex = i; }
+
+                card.style.zIndex = Math.round((depth + 1) * 100);
+
+                const isHover = card.classList.contains('is-hover');
+                if (!isHover) {
+                    const blurAmt = (1 - normalized) * BLUR_MAX;
+                    card.style.filter = `blur(${blurAmt.toFixed(2)}px)`;
+                    card.style.opacity = dim.toFixed(2);
+                }
+            });
+
+            cardEls.forEach((card, i) => {
+                if (isSmallScreen && i === frontIndex) {
+                    card.classList.add('is-front-label');
+                } else {
+                    card.classList.remove('is-front-label');
+                }
+            });
+        }
+
+        function render() {
+            if (motionState === 'auto') {
+                if (!isPaused) {
+                    currentAngle += AUTO_SPEED * speedMultiplier * direction;
+                }
+                // soft ease: glides toward 0 while hovering, and back toward 1 when not —
+                // no hard start/stop, and (since 'snap' no longer exists) no snap-to-product either.
+                const target = isHovering ? 0 : 1;
+                speedMultiplier += (target - speedMultiplier) * 0.05;
+
+            } else if (motionState === 'momentum') {
+                // carousel keeps spinning on its own, gradually losing speed — the "flick" feel
+                currentAngle += momentumVelocity;
+                momentumVelocity *= FRICTION;
+
+                if (Math.abs(momentumVelocity) < MOMENTUM_MIN) {
+                    // hand back off to gentle auto-rotate instead of snapping to a product
+                    motionState = 'auto';
+                    speedMultiplier = 0;
+                }
+            }
+            // motionState === 'dragging' -> currentAngle is being driven directly by touchmove, do nothing here
+
+            ring.style.transform = `translate(-50%,-50%) rotateX(${TILT_X}deg) rotateY(${currentAngle}deg)`;
+            cardEls.forEach((card, i) => {
+                card.style.transform =
+                    `rotateY(${i * angleStep}deg) translateZ(${RADIUS}px) rotateY(${-(i * angleStep + currentAngle)}deg)`;
+            });
+            updateFacing();
+            raf = requestAnimationFrame(render);
+        }
+
+        resize();
+        window.addEventListener('resize', resize);
+        window.addEventListener('orientationchange', () => {
+            setTimeout(resize, 200);
+            setTimeout(resize, 600);
+        });
+        if (!raf) raf = requestAnimationFrame(render);
+
+        /* ---------- desktop / trackpad: wheel to rotate ----------
+           Sensitivity: deltaY multiplier 0.13, MAX_BOOST 32 so faster scrolling can
+           still ramp up instead of hitting the ceiling early. */
+        window.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            motionState = 'auto';
+            isPaused = false;
+            direction = e.deltaY < 0 ? 1 : -1;
+            const kickAmount = Math.min(Math.abs(e.deltaY) * 0.13, MAX_BOOST); // more responsive to mouse/trackpad scroll
+            speedMultiplier = Math.min(speedMultiplier + kickAmount, MAX_BOOST);
+        }, { passive: false });
+
+        /* ---------- touch: swipe left/right on the SAME 3D carousel to rotate it ----------
+           Now with inertia: while dragging, currentAngle follows the finger 1:1.
+           On release, the swipe speed carries into a decelerating spin (momentum),
+           which then eases back into gentle auto-rotate — no snap-to-product on any device.
+        ------------------------------------------------------------------------------- */
+        let touchStartX = 0;
+        let touchStartY = 0;
+        let lastTouchX = 0;
+        let lastMoveTime = 0;
+        let angleVelocity = 0; // smoothed degrees-per-frame estimate, used to seed momentum on release
+        let isTouchDragging = false;
+        let isHorizontalDrag = null;
+        let draggedThisGesture = false;
+
+        stage.addEventListener('touchstart', (e) => {
+            touchStartX = e.touches[0].clientX;
+            touchStartY = e.touches[0].clientY;
+            lastTouchX = touchStartX;
+            lastMoveTime = e.timeStamp;
+            angleVelocity = 0;
+            isTouchDragging = true;
+            isHorizontalDrag = null;
+            draggedThisGesture = false;
+            motionState = 'dragging';
+            isPaused = true;
+        }, { passive: true });
+
+        stage.addEventListener('touchmove', (e) => {
+            if (!isTouchDragging) return;
+            const x = e.touches[0].clientX;
+            const y = e.touches[0].clientY;
+            const dx = x - touchStartX;
+            const dy = y - touchStartY;
+
+            if (isHorizontalDrag === null && (Math.abs(dx) > 6 || Math.abs(dy) > 6)) {
+                isHorizontalDrag = Math.abs(dx) > Math.abs(dy);
+            }
+            if (!isHorizontalDrag) return; // let the page scroll vertically instead
+
+            const now = e.timeStamp;
+            const dt = Math.max(now - lastMoveTime, 1); // ms, guard against divide-by-zero
+            const stepX = x - lastTouchX;
+            const deltaAngle = stepX * 0.25; // reduced mobile swipe speed
+
+            currentAngle += deltaAngle;
+
+            // smoothed instantaneous velocity, normalized to "degrees per ~60fps frame"
+            const instVelocity = (deltaAngle / dt) * 16.67;
+            angleVelocity = angleVelocity * 0.7 + instVelocity * 0.3;
+
+            lastTouchX = x;
+            lastMoveTime = now;
+            if (Math.abs(dx) > 8) draggedThisGesture = true;
+        }, { passive: true });
+
+        stage.addEventListener('touchend', () => {
+            isTouchDragging = false;
+
+            if (isHorizontalDrag) {
+                // hand off to momentum using the speed the finger was moving at on release
+                momentumVelocity = angleVelocity;
+                motionState = 'momentum';
+                isPaused = false; // otherwise 'auto' state (which momentum falls back into) stays gated off forever on touch devices
+            } else {
+                // it was a tap or a vertical scroll, not a swipe — resume normal auto-rotate
+                motionState = 'auto';
+                isPaused = false;
+            }
+            isHorizontalDrag = null;
+        }, { passive: true });
+
+        /* hint text matches the input method available */
+        hint.textContent = ('ontouchstart' in window || navigator.maxTouchPoints > 0) ? 'swipe to rotate' : 'scroll to rotate';
+    </script>
+</body>
+
+</html>
